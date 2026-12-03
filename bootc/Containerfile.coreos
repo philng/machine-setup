@@ -18,13 +18,13 @@ COPY bootc/files/etc/firewalld/zones/tailscale.xml /etc/firewalld/zones/
 COPY bootc/server/ /
 COPY bootc/packages/coreos.txt /tmp/coreos.txt
 
+# A machine that switches to this image keeps its own /var, so folders the
+# packages put there must come from tmpfiles.d (fail2ban's database).
 RUN set -eux; \
     dnf -y install $(sed -e 's/#.*//' /tmp/coreos.txt); \
     systemctl enable tailscaled.service firewalld.service fail2ban.service \
       rpm-ostreed-automatic.timer rpm-ostree-reboot.timer; \
     systemctl mask zincati.service; \
-    # A machine that switches to this image keeps its own /var, so folders
-    # the packages put there must come from tmpfiles.d (fail2ban's database).
     echo 'd /var/lib/fail2ban 0700 root root -' > /usr/lib/tmpfiles.d/machine-setup-coreos.conf; \
     firewall-offline-cmd --set-default-zone=server; \
     dnf clean all; \
