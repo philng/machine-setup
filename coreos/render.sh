@@ -33,13 +33,14 @@ done
 butane() {
   # type -P: the butane binary, not this function.
   if type -P butane >/dev/null; then command butane "$@"; return; fi
+  # BUTANE_ENGINE overrides the container engine, e.g. "sudo podman".
   local engine
-  engine="$(command -v podman || command -v docker || true)"
-  [ -n "$engine" ] || { echo "Install butane (or podman) first." >&2; exit 1; }
+  read -ra engine <<< "${BUTANE_ENGINE:-$(command -v podman || command -v docker || true)}"
+  [ ${#engine[@]} -gt 0 ] || { echo "Install butane (or podman) first." >&2; exit 1; }
   # The files dir is mounted at the same path inside the container.
   local mounts=()
   [ -n "${FILES:-}" ] && mounts=(-v "$FILES:$FILES:ro,z")
-  "$engine" run --rm -i ${mounts[@]+"${mounts[@]}"} quay.io/coreos/butane:release "$@"
+  "${engine[@]}" run --rm -i ${mounts[@]+"${mounts[@]}"} quay.io/coreos/butane:release "$@"
 }
 
 FILES="$(mktemp -d)"

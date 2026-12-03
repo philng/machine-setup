@@ -113,16 +113,18 @@ BASE="$CACHE/fedora-coreos-$STREAM.qcow2"
 if [ ! -f "$BASE" ] || [ -n "$(find "$BASE" -mtime +7)" ]; then
   log "Downloading Fedora CoreOS ($STREAM, QEMU image)"
   rm -f "$CACHE"/fedora-coreos-*-qemu.x86_64.qcow2
-  podman run --rm -v "$CACHE:/data:z" -w /data quay.io/coreos/coreos-installer:release \
+  # (sudo: rootless podman can't start containers on GitHub's runners.)
+  sudo podman run --rm -v "$CACHE:/data:z" -w /data quay.io/coreos/coreos-installer:release \
     download -s "$STREAM" -p qemu -f qcow2.xz --decompress
   downloaded=("$CACHE"/fedora-coreos-*-qemu.x86_64.qcow2)
+  sudo chown "$(id -u):$(id -g)" "${downloaded[0]}"
   mv "${downloaded[0]}" "$BASE"
 fi
 # Room for the image switch; CoreOS grows its root partition on first boot.
 qemu-img create -q -f qcow2 -F qcow2 -b "$BASE" "$WORK/disk.qcow2" 30G
 
 log "Rendering coreos/machine.bu"
-MACHINE_SETUP_GHCR_TOKEN="" "$REPO_DIR/coreos/render.sh" --hostname coreos-test \
+MACHINE_SETUP_GHCR_TOKEN="" BUTANE_ENGINE="sudo podman" "$REPO_DIR/coreos/render.sh" --hostname coreos-test \
   --keys "$KEY.pub" --image "$VM_IMAGE" -o "$WORK/machine.ign" </dev/null
 # Test only: let the VM pull from the plain-HTTP registry on this host.
 python3 - "$WORK/machine.ign" "10.0.2.2:$REGISTRY_PORT" <<'PY'
