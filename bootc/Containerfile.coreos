@@ -23,6 +23,9 @@ RUN set -eux; \
     systemctl enable tailscaled.service firewalld.service fail2ban.service \
       rpm-ostreed-automatic.timer rpm-ostree-reboot.timer; \
     systemctl mask zincati.service; \
+    # A machine that switches to this image keeps its own /var, so folders
+    # the packages put there must come from tmpfiles.d (fail2ban's database).
+    echo 'd /var/lib/fail2ban 0700 root root -' > /usr/lib/tmpfiles.d/machine-setup-coreos.conf; \
     firewall-offline-cmd --set-default-zone=server; \
     dnf clean all; \
     rm -rf /tmp/coreos.txt /var/cache/* /var/lib/dnf /var/log/*
