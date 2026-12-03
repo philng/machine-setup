@@ -1,0 +1,7 @@
+---
+# Containers to run as Podman quadlets (see vars/coreos.yml for the format).
+containers: []
+# Names of containers to stop and remove.
+containers_remove: []
+# Where rootful quadlet units live.
+quadlets_dir: /etc/containers/systemd

@@ -1,0 +1,55 @@
+# First boot of a Fedora CoreOS machine (Butane; coreos/render.sh turns it
+# into the Ignition file the installer takes). It only does what has to
+# happen before anything can log in:
+#   - your SSH keys for the "core" user (passwordless sudo, as on any CoreOS);
+#   - the machine's name;
+#   - the GHCR login for this repo's private image, in /etc/ostree/auth.json;
+#   - a one-time switch to this repo's image (bootc/Containerfile.coreos),
+#     then a restart.
+# Everything after that is ./bootstrap.sh --profile coreos, like any other
+# machine. The values come from files render.sh writes (never committed).
+variant: fcos
+version: 1.6.0
+passwd:
+  users:
+    - name: core
+      ssh_authorized_keys_local:
+        - authorized_keys
+storage:
+  files:
+    - path: /etc/hostname
+      mode: 0644
+      contents:
+        local: hostname
+    - path: /etc/ostree/auth.json
+      mode: 0600
+      contents:
+        local: auth.json
+    # The image to switch to (and track for updates from then on).
+    - path: /etc/machine-setup/image
+      mode: 0644
+      contents:
+        local: image
+systemd:
+  units:
+    - name: machine-setup-rebase.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Switch to the machine-setup image (first boot only)
+        Wants=network-online.target
+        After=network-online.target
+        Before=zincati.service
+        ConditionPathExists=!/var/lib/machine-setup-rebased
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        # --bypass-driver: stock CoreOS leaves updates to Zincati; this image
+        # turns Zincati off and updates with rpm-ostree instead.
+        ExecStart=/bin/sh -c 'rpm-ostree rebase --bypass-driver "ostree-unverified-registry:$(cat /etc/machine-setup/image)"'
+        ExecStart=/usr/bin/touch /var/lib/machine-setup-rebased
+        ExecStart=/usr/bin/systemctl --no-block reboot
+
+        [Install]
+        WantedBy=multi-user.target

@@ -1,6 +1,7 @@
 ---
-# Server profile: your SSH keys. Key-only SSH, fail2ban and the firewall come
-# with the server image (bootc/server).
+# Server and coreos profiles: your SSH keys. Key-only SSH, fail2ban and the
+# firewall come with the server image (bootc/server). On CoreOS, the keys from
+# first boot are in ~/.ssh/authorized_keys.d/ignition and count too.
 
 - name: Authorise your SSH keys
   when: server_ssh_keys_url | length > 0
@@ -25,7 +26,8 @@
 - name: Count authorised keys
   ansible.builtin.shell: >-
     set -o pipefail;
-    grep -cE '^(ssh|ecdsa|sk)-' ~{{ target_user }}/.ssh/authorized_keys 2>/dev/null || true
+    cat ~{{ target_user }}/.ssh/authorized_keys ~{{ target_user }}/.ssh/authorized_keys.d/* 2>/dev/null
+    | grep -cE '^(ssh|ecdsa|sk)-' || true
   args:
     executable: /bin/bash
   register: server_key_count
@@ -35,7 +37,7 @@
 - name: Warn when no SSH key is authorised
   ansible.builtin.debug:
     msg:
-      - "WARNING: no SSH keys in ~{{ target_user }}/.ssh/authorized_keys, and password logins are OFF."
+      - "WARNING: no SSH keys in ~{{ target_user }}/.ssh/authorized_keys(.d), and password logins are OFF."
       - "Keep this session open and add a key (upload one to GitHub and re-run, or paste it into"
       - "~/.ssh/authorized_keys), or you'll only be able to log in at the console."
   when: (server_key_count.stdout | int) == 0

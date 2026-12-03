@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Fresh-machine setup for Fedora Sway Atomic or macOS.
+# Fresh-machine setup for Fedora Sway Atomic, Fedora CoreOS or macOS.
 #   ./bootstrap.sh                 # from a checkout of this repo
 #   REPO_URL=https://github.com/<you>/machine-setup.git bash <(curl -fsSL <raw URL of this file>)
 #   ./bootstrap.sh --profile server [--headless]   # server profile
+#   ./bootstrap.sh --profile coreos                # Fedora CoreOS server (coreos/)
 #   ./bootstrap.sh --dry-run       # show what would change, change nothing
 # Extra args go to ansible-playbook, e.g.  ./bootstrap.sh --tags packages
 set -euo pipefail
@@ -14,7 +15,7 @@ DRY_RUN=""
 ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --profile) PROFILE="${2:?--profile needs desktop or server}"; shift 2 ;;
+    --profile) PROFILE="${2:?--profile needs desktop, server or coreos}"; shift 2 ;;
     --profile=*) PROFILE="${1#*=}"; shift ;;
     --server) PROFILE=server; shift ;;
     --gui) GUI=true; shift ;;
@@ -23,7 +24,9 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift ;;
   esac
 done
-case "$PROFILE" in desktop|server) ;; *) echo "--profile must be desktop or server" >&2; exit 2 ;; esac
+case "$PROFILE" in desktop|server|coreos) ;; *) echo "--profile must be desktop, server or coreos" >&2; exit 2 ;; esac
+# CoreOS machines are always headless.
+[ "$PROFILE" = coreos ] && GUI=false
 ARGS=(-e "profile=$PROFILE" ${GUI:+-e "machine_gui=$GUI"} ${DRY_RUN:+--check --diff} ${ARGS[@]+"${ARGS[@]}"})
 set -- "${ARGS[@]}"
 
@@ -50,10 +53,11 @@ if [ "$OS" = "Darwin" ]; then
   done
   brew install git ansible
 elif [ -e /run/ostree-booted ]; then
-  # Fedora Sway Atomic: Ansible comes with this repo's image (switched to below).
-  command -v git >/dev/null 2>&1 || { echo "git is missing; is this Fedora Sway Atomic?" >&2; exit 1; }
+  # Fedora Sway Atomic or CoreOS: Ansible comes with this repo's image (switched to below).
+  command -v git >/dev/null 2>&1 || { echo "git is missing; is this Fedora Sway Atomic or CoreOS?" >&2; exit 1; }
 else
-  echo "On Linux this setup is for Fedora Sway Atomic (https://fedoraproject.org/atomic-desktops/sway/)." >&2
+  echo "On Linux this setup is for Fedora Sway Atomic (https://fedoraproject.org/atomic-desktops/sway/)" >&2
+  echo "or Fedora CoreOS (see coreos/machine.bu)." >&2
   echo "Install it, then run this again." >&2
   exit 1
 fi
@@ -75,26 +79,31 @@ else
 fi
 cd "$DEST"
 
-# --- Fedora Sway Atomic: switch to this repo's image ---------------------------
+# --- Fedora Sway Atomic / CoreOS: switch to this repo's image ------------------
 # The image (bootc/) brings the packages and system settings. Its address
 # comes from this checkout's GitHub owner, or MACHINE_SETUP_IMAGE.
+# (A CoreOS machine set up from coreos/machine.bu is on it already.)
 if [ "$OS" != Darwin ]; then
   owner="$(git remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p' | tr "[:upper:]" "[:lower:]" || true)"
-  IMAGE="${MACHINE_SETUP_IMAGE:-ghcr.io/$owner/machine-setup-sway}"
+  if [ "$PROFILE" = coreos ]; then IMAGE_NAME=machine-setup-coreos; else IMAGE_NAME=machine-setup-sway; fi
+  IMAGE="${MACHINE_SETUP_IMAGE:-ghcr.io/$owner/$IMAGE_NAME}"
   # NVIDIA graphics (PCI vendor 10de, display class 03xx) get the image with
   # NVIDIA's driver built in.
   nvidia=""
   for dev in /sys/bus/pci/devices/*; do
     if [ "$(cat "$dev/vendor" 2>/dev/null)" = 0x10de ] && grep -q '^0x03' "$dev/class" 2>/dev/null; then nvidia=1; fi
   done
-  if [ "$PROFILE" = server ]; then TAG=server; elif [ -n "$nvidia" ]; then TAG=desktop-nvidia; else TAG=desktop; fi
+  if [ "$PROFILE" = coreos ]; then TAG=stable
+  elif [ "$PROFILE" = server ]; then TAG=server
+  elif [ -n "$nvidia" ]; then TAG=desktop-nvidia
+  else TAG=desktop; fi
   current="$(rpm-ostree status --booted --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["deployments"][0].get("container-image-reference", ""))')"
-  if ! command -v ansible-playbook >/dev/null 2>&1 || [[ "$current" != *machine-setup-sway* ]]; then
+  if ! command -v ansible-playbook >/dev/null 2>&1 || [[ "$current" != *"$IMAGE_NAME"* ]]; then
     if [ -n "$DRY_RUN" ]; then
       echo "==> Dry run: would switch this machine to $IMAGE:$TAG"
       exit 0
     fi
-    [ -n "$owner" ] || [ -n "${MACHINE_SETUP_IMAGE:-}" ] || { echo "Set MACHINE_SETUP_IMAGE=ghcr.io/<you>/machine-setup-sway" >&2; exit 1; }
+    [ -n "$owner" ] || [ -n "${MACHINE_SETUP_IMAGE:-}" ] || { echo "Set MACHINE_SETUP_IMAGE=ghcr.io/<you>/$IMAGE_NAME" >&2; exit 1; }
     # The images are private on GHCR, so the machine needs a token to download
     # them, now and for every update. It's saved in /etc/ostree/auth.json
     # (root only), where rpm-ostree and bootc look for registry logins.
@@ -117,7 +126,10 @@ if [ "$OS" != Darwin ]; then
       unset token
     fi
     echo "==> Switching this machine to $IMAGE:$TAG (downloads a few GB)"
-    sudo rpm-ostree rebase "ostree-unverified-registry:$IMAGE:$TAG"
+    # Stock CoreOS leaves updates to Zincati; the image turns it off.
+    bypass=()
+    [ "$PROFILE" = coreos ] && bypass=(--bypass-driver)
+    sudo rpm-ostree rebase ${bypass[@]+"${bypass[@]}"} "ostree-unverified-registry:$IMAGE:$TAG"
     echo
     echo "==> Restart (systemctl reboot), then run ./bootstrap.sh again to finish."
     exit 0
@@ -174,7 +186,7 @@ if [ -z "$DRY_RUN" ] && [ ! -f "$LOCAL_VARS" ] && have_tty; then
   if [ -z "$gh_guess" ]; then
     gh_guess="$(git remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p')"
   fi
-  if [ "$PROFILE" = server ]; then
+  if [ "$PROFILE" != desktop ]; then
     why="its public SSH keys will be allowed to log in"
   else
     why="used for your dotfiles repo"
@@ -265,7 +277,18 @@ if [ "$PROFILE" = desktop ] && have_tty && command -v gh >/dev/null 2>&1; then
   fi
 fi
 
-if [ "$PROFILE" = server ]; then
+if [ "$PROFILE" = coreos ]; then
+  cat <<'DONE'
+
+==> Done. What's left to do by hand:
+  - Log out and back in (zsh becomes your shell).
+  - Run `claude` once to sign in to Claude Code.
+  - Run `sudo tailscale up` and open the link it prints to add this machine to
+    your tailnet (skip if you set tailscale_authkey).
+  - Containers: list them under `containers` in vars/coreos.yml (or
+    vars/local.yml) and re-run; they run as Podman quadlets.
+DONE
+elif [ "$PROFILE" = server ]; then
   cat <<'DONE'
 
 ==> Done. What's left to do by hand:

@@ -1,0 +1,43 @@
+# Fedora CoreOS with this repo's server settings built in: the packages in
+# bootc/packages/coreos.txt, the same key-only SSH, fail2ban, firewall and
+# 4am restarts into updates as the Sway server image (bootc/server/), and
+# image updates by rpm-ostree instead of Zincati (which only follows Fedora's
+# own CoreOS releases). Headless; for boxes that mostly run containers.
+# Built by .github/workflows/image.yml and pushed to
+#   ghcr.io/<owner>/machine-setup-coreos:stable
+# A new machine gets it on its first boot from coreos/machine.bu.
+#
+# Build by hand from the repo root:
+#   podman build -f bootc/Containerfile.coreos -t machine-setup-coreos:stable .
+ARG BASE=quay.io/fedora/fedora-coreos:stable
+FROM ${BASE}
+
+COPY bootc/files/etc/yum.repos.d/tailscale.repo /etc/yum.repos.d/
+COPY bootc/files/etc/rpm-ostreed.conf /etc/
+COPY bootc/files/etc/firewalld/zones/tailscale.xml /etc/firewalld/zones/
+COPY bootc/server/ /
+COPY bootc/packages/coreos.txt /tmp/coreos.txt
+
+RUN set -eux; \
+    dnf -y install $(sed -e 's/#.*//' /tmp/coreos.txt); \
+    systemctl enable tailscaled.service firewalld.service fail2ban.service \
+      rpm-ostreed-automatic.timer rpm-ostree-reboot.timer; \
+    systemctl mask zincati.service; \
+    firewall-offline-cmd --set-default-zone=server; \
+    dnf clean all; \
+    rm -rf /tmp/coreos.txt /var/cache/* /var/lib/dnf /var/log/*
+
+# Image signing, as for the Sway images (see bootc/Containerfile).
+ARG IMAGE_REPO=
+COPY bootc/ /tmp/bootc-src/
+RUN set -eux; \
+    if [ -n "$IMAGE_REPO" ] && [ -f /tmp/bootc-src/cosign.pub ]; then \
+      sh /tmp/bootc-src/signing.sh "$IMAGE_REPO" /tmp/bootc-src/cosign.pub; \
+    fi; \
+    rm -rf /tmp/bootc-src
+
+LABEL org.opencontainers.image.title="machine-setup Fedora CoreOS" \
+      org.opencontainers.image.description="Fedora CoreOS with machine-setup's server settings" \
+      containers.bootc=1
+
+RUN bootc container lint

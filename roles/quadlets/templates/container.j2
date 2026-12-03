@@ -1,0 +1,30 @@
+# Managed by machine-setup (roles/quadlets). Edit the containers list instead.
+[Unit]
+Description={{ item.description | default(item.name + ' container') }}
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image={{ item.image }}
+ContainerName={{ item.name }}
+{% if item.auto_update | default(true) | bool %}
+AutoUpdate=registry
+{% endif %}
+{% for port in item.ports | default([]) %}
+PublishPort={{ port }}
+{% endfor %}
+{% for volume in item.volumes | default([]) %}
+Volume={{ volume }}
+{% endfor %}
+{% for key, value in (item.env | default({})).items() | sort %}
+Environment={{ key }}={{ value }}
+{% endfor %}
+{% for option in item.options | default([]) %}
+{{ option }}
+{% endfor %}
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
