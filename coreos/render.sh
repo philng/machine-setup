@@ -31,7 +31,8 @@ while [ $# -gt 0 ]; do
 done
 
 butane() {
-  if command -v butane >/dev/null 2>&1; then command butane "$@"; return; fi
+  # type -P: the butane binary, not this function.
+  if type -P butane >/dev/null; then command butane "$@"; return; fi
   local engine
   engine="$(command -v podman || command -v docker || true)"
   [ -n "$engine" ] || { echo "Install butane (or podman) first." >&2; exit 1; }
