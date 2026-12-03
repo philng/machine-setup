@@ -194,6 +194,7 @@ RESULTS=()
 pass() { RESULTS+=("PASS  $1"); printf '\033[32mPASS\033[0m  %s\n' "$1"; }
 fail() { RESULTS+=("FAIL  $1"); printf '\033[31mFAIL\033[0m  %s\n' "$1"; }
 # A failed check shows the end of its output.
+# (sshd -T prints PermitRootLogin, not permitrootlogin, from OpenSSH 10: grep -i.)
 check() {
   local name="$1" out; shift
   if out="$(vm "$@" 2>&1)"; then pass "$name"; else fail "$name"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; fi
@@ -238,12 +239,12 @@ check "packages come with the image (nothing layered)" 'rpm -q git ansible-core 
 check "no desktop packages"              '! rpm -q code ghostty wayvnc sway'
 check "Zincati off, rpm-ostree updates on" '[ "$(systemctl is-enabled zincati.service)" = masked ] && systemctl is-enabled --quiet rpm-ostreed-automatic.timer && grep -qx "AutomaticUpdatePolicy=stage" /etc/rpm-ostreed.conf'
 check "restarts into downloaded updates" 'systemctl is-enabled --quiet rpm-ostree-reboot.timer'
-sshd_why='{ sudo sshd -T 2>&1 | grep -iE "permitrootlogin|passwordauthentication|error"; ls /etc/ssh/sshd_config.d; false; }'
-check "SSH: root login off"              "sudo sshd -T | grep -qx 'permitrootlogin no' || $sshd_why"
-check "SSH: password login off"          "sudo sshd -T | grep -qx 'passwordauthentication no' || $sshd_why"
+sshd_why='{ sudo sshd -T 2>&1 | grep -iE "permitrootlogin|passwordauthentication|error"; sudo ls /etc/ssh/sshd_config.d; false; }'
+check "SSH: root login off"              "sudo sshd -T | grep -qix 'permitrootlogin no' || $sshd_why"
+check "SSH: password login off"          "sudo sshd -T | grep -qix 'passwordauthentication no' || $sshd_why"
 check "firewall only allows SSH"         '[ "$(sudo firewall-cmd --get-default-zone)" = server ] && [ "$(sudo firewall-cmd --list-services | tr " " "\n" | sort | xargs)" = "dhcpv6-client ssh" ]'
 check "SSH open to Tailscale"            'sudo firewall-cmd --zone=tailscale --list-sources | grep -q 100.64.0.0/10'
-check "fail2ban guards SSH"              'sudo fail2ban-client status sshd || { sudo tail -n 8 /var/log/fail2ban.log; false; }'
+check "fail2ban guards SSH"              'sudo fail2ban-client status sshd || { sudo grep -E "ERROR|CRITICAL|WARNING" /var/log/fail2ban.log | tail -n 5; false; }'
 check "Tailscale running"                'systemctl is-active --quiet tailscaled'
 check "zsh is the login shell"           'getent passwd core | grep -q "/zsh$"'
 check "antidote loads in zsh"            'zsh -ic "type antidote"'
