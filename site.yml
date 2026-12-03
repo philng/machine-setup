@@ -173,6 +173,12 @@
       become: "{{ use_sudo }}"
       tags: server
       when: profile in ['server', 'coreos']
+    - role: auto_pull     # pull the repo and apply it on a timer (coreos profile)
+      become: "{{ use_sudo }}"
+      tags: auto_pull
+      when:
+        - ansible_facts.os_family != 'Darwin'
+        - auto_pull_enabled | default(false) | bool
     - role: quadlets      # containers as Podman quadlets (Linux; vars/coreos.yml)
       become: "{{ use_sudo }}"
       tags: containers

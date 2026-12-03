@@ -251,6 +251,8 @@ check "Claude Code installed"            'test -x .local/bin/claude && .local/bi
 check "mise and uv installed"            '.local/bin/mise --version && .local/bin/mise exec -- uv --version'
 check "git uses delta"                   '[ "$(git config --global core.pager)" = delta ] && command -v delta'
 check "no Flatpaks"                      '! command -v flatpak || [ -z "$(flatpak list --app --columns=application)" ]'
+check "repo pull timer enabled"          'systemctl is-enabled --quiet machine-setup-pull.timer'
+check "pull service runs (skips: the test copy isn't a git checkout)" 'sudo systemctl start machine-setup-pull.service && sudo journalctl -u machine-setup-pull --no-pager | grep -q "nothing to pull"'
 check "container runs as a quadlet"      'systemctl is-active --quiet sleeper.service && sudo podman inspect sleeper --format "{{.Config.Env}}" | grep -q MACHINE_SETUP_TEST=1'
 check "container's folder created"       'test -d /var/srv/sleeper'
 check "container auto-updates enabled"   'systemctl is-enabled --quiet podman-auto-update.timer'

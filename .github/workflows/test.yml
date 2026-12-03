@@ -73,7 +73,7 @@ jobs:
             case "$f" in
               windows/*) windows=true ;;
               bootc/Containerfile.coreos|bootc/packages/coreos.txt) coreos=true coreos_image=true ;;
-              coreos/*|roles/quadlets/*|vars/coreos.yml|tests/coreos-vm-test.sh|tests/vm-coreos-vars.yml) coreos=true ;;
+              coreos/*|roles/quadlets/*|roles/auto_pull/*|vars/coreos.yml|tests/coreos-vm-test.sh|tests/vm-coreos-vars.yml) coreos=true ;;
               roles/casks/*|roles/macos/*|roles/packages/*|tests/mac-*.sh) mac=true ;;
               bootc/*) linux=true nvidia=true bootc=true coreos_image=true ;;   # bootc/server/ etc. go into the CoreOS image too
               roles/flatpak/*|roles/tailscale/*|roles/remote_desktop/*|roles/jetbrains_toolbox/*|roles/server/*) linux=true ;;

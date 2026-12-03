@@ -232,6 +232,16 @@ profile without a GUI: your SSH keys, zsh, vim, mise, Claude Code, git and
 dotfiles. The playbook refuses `--profile coreos` on anything but CoreOS, and
 asks for it on CoreOS.
 
+**Staying in step with the repo.** From then on the machine follows the repo
+by itself. A timer (`machine-setup-pull.timer`, two minutes after boot and
+every 30 minutes) fast-forwards `~/machine-setup` and runs the playbook when
+the commit changed, so a merge to main reaches the box within half an hour.
+`journalctl -u machine-setup-pull` shows what it did. Local commits that
+can't be fast-forwarded are left alone (it applies what's checked out). Set
+`auto_pull_enabled: false` to turn it off, or `auto_pull_interval` to change
+how often it runs. The system image updates separately, like every other
+machine here.
+
 **Containers.** List them in `vars/coreos.yml` (or per machine in
 `vars/local.yml`) and re-run:
 
@@ -325,7 +335,7 @@ ansible-playbook site.yml -K --tags flatpak       # just one part
 ansible-playbook site.yml -K --check --diff       # dry run (or ./bootstrap.sh --dry-run)
 ```
 
-Tags: `packages`, `casks`, `macos`, `flatpak`, `tailscale`, `remote_desktop`, `jetbrains`, `dotfiles`, `vim`, `ghostty`, `mise`, `claude`, `git`, `zsh`, `server`, `containers`.
+Tags: `packages`, `casks`, `macos`, `flatpak`, `tailscale`, `remote_desktop`, `jetbrains`, `dotfiles`, `vim`, `ghostty`, `mise`, `claude`, `git`, `zsh`, `server`, `containers`, `auto_pull`.
 
 ## Layout
 
@@ -351,6 +361,7 @@ roles/remote_desktop  wayvnc in your Sway session (Linux)
 roles/jetbrains_toolbox  JetBrains Toolbox from jetbrains.com (Linux)
 roles/server          your SSH keys (server and coreos profiles)
 roles/quadlets        containers as Podman quadlets
+roles/auto_pull       pull the repo and apply it on a timer (coreos profile)
 roles/git_setup       ~/.gitconfig, delta, gh logins, SSH key
 roles/dotfiles        your dotfiles repo, linked into ~
 roles/zsh             antidote + zsh login shell
