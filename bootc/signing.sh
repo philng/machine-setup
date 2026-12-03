@@ -23,7 +23,11 @@ python3 - "$repo" <<'PY'
 import json, sys
 repo = sys.argv[1]
 path = "/etc/containers/policy.json"
-policy = json.load(open(path))
+# Newer containers-common ships the default in /usr/share only; /etc wins.
+try:
+    policy = json.load(open(path))
+except FileNotFoundError:
+    policy = json.load(open("/usr/share/containers/policy.json"))
 policy.setdefault("transports", {}).setdefault("docker", {})[repo] = [{
     "type": "sigstoreSigned",
     "keyPath": "/etc/pki/containers/machine-setup.pub",

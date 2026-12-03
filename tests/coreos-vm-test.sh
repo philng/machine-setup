@@ -193,7 +193,11 @@ tar -C "$REPO_DIR" --exclude=./.git --exclude=./collections --exclude=./.ansible
 RESULTS=()
 pass() { RESULTS+=("PASS  $1"); printf '\033[32mPASS\033[0m  %s\n' "$1"; }
 fail() { RESULTS+=("FAIL  $1"); printf '\033[31mFAIL\033[0m  %s\n' "$1"; }
-check() { local name="$1"; shift; if vm "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name"; fi; }
+# A failed check shows the end of its output.
+check() {
+  local name="$1" out; shift
+  if out="$(vm "$@" 2>&1)"; then pass "$name"; else fail "$name"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; fi
+}
 clean_run() { grep -Eq 'localhost +: ok=[0-9]+ +changed=0 +unreachable=0 +failed=0' "$1"; }
 
 ARGS="--profile coreos -e @tests/vm-coreos-vars.yml"
@@ -238,7 +242,7 @@ check "SSH: root login off"              'sudo sshd -T | grep -qx "permitrootlog
 check "SSH: password login off"          'sudo sshd -T | grep -qx "passwordauthentication no"'
 check "firewall only allows SSH"         '[ "$(sudo firewall-cmd --get-default-zone)" = server ] && [ "$(sudo firewall-cmd --list-services | tr " " "\n" | sort | xargs)" = "dhcpv6-client ssh" ]'
 check "SSH open to Tailscale"            'sudo firewall-cmd --zone=tailscale --list-sources | grep -q 100.64.0.0/10'
-check "fail2ban guards SSH"              'sudo fail2ban-client status sshd'
+check "fail2ban guards SSH"              'sudo fail2ban-client status sshd || { systemctl status fail2ban --no-pager; sudo journalctl -b -u fail2ban --no-pager | tail; false; }'
 check "Tailscale running"                'systemctl is-active --quiet tailscaled'
 check "zsh is the login shell"           'getent passwd core | grep -q "/zsh$"'
 check "antidote loads in zsh"            'zsh -ic "type antidote"'

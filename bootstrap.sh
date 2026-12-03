@@ -146,7 +146,10 @@ if [ "$OS" != Darwin ]; then
     ref="${next#ostree-unverified-registry:}"
     if python3 - "${ref%:*}" <<'PY'
 import json, sys
-policy = json.load(open("/etc/containers/policy.json"))
+try:
+    policy = json.load(open("/etc/containers/policy.json"))
+except FileNotFoundError:   # no local policy, so no rule for this image
+    sys.exit(1)
 rule = policy.get("transports", {}).get("docker", {}).get(sys.argv[1], [])
 sys.exit(0 if any(r.get("type") == "sigstoreSigned" for r in rule) else 1)
 PY
