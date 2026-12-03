@@ -13,4 +13,5 @@ git-delta                # nicer git diffs (configured by the git role)
 tailscale
 tmux
 fail2ban
+python3-systemd          # fail2ban reads the journal (backend = systemd)
 firewalld                # CoreOS has no firewall of its own
