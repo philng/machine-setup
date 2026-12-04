@@ -5,7 +5,8 @@ name: Image
 # and the Fedora CoreOS image (bootc/Containerfile.coreos) to
 #   ghcr.io/<owner>/machine-setup-coreos:stable
 # weekly (to pick up Fedora's updates), when bootc/ changes on main, and by
-# hand. (Pull requests test them in test.yml: a VM built from the image.)
+# hand. (Automerged PRs that change bootc/ start it from test.yml, since their
+# merge doesn't trigger the push below.) (Pull requests test them in test.yml: a VM built from the image.)
 # Then builds a test VM disk from the desktop and server images and pushes it
 # to ghcr.io/<owner>/machine-setup-sway-testdisk:desktop and :server, so pull
 # requests that don't change bootc/ can boot it instead of building one.

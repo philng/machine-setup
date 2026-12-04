@@ -316,9 +316,18 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write   # start the image build below
     steps:
       - name: Merge the pull request
         run: gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --delete-branch
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+      # A merge made with this job's token doesn't trigger other workflows, so
+      # image.yml's "push to main" never fires for an automerged PR. Start it
+      # by hand instead when the PR changed what goes into the images.
+      - name: Build the images from the merged main
+        if: needs.changes.outputs.bootc == 'true' || needs.changes.outputs.coreos_image == 'true'
+        run: gh workflow run image.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
