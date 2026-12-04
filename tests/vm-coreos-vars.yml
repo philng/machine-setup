@@ -1,0 +1,8 @@
+# Extra settings for the Fedora CoreOS VM test (tests/coreos-vm-test.sh):
+# one long-running container, so the quadlets role is tested end to end.
+containers:
+  - name: sleeper
+    image: registry.fedoraproject.org/fedora-minimal:latest
+    volumes: ["/var/srv/sleeper:/data:Z"]
+    env: {MACHINE_SETUP_TEST: "1"}
+    options: ["Exec=sleep infinity"]

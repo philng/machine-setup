@@ -1,0 +1,80 @@
+---
+# Containers as Podman quadlets: one /etc/containers/systemd/<name>.container
+# per entry in `containers`; systemd turns each into <name>.service, starts it
+# at boot and restarts it if it stops. Changing an entry restarts its container.
+
+- name: Check the containers list
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and item.name is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+      - item.image is defined and item.image | length > 0
+      # podman auto-update needs the registry in the name (docker.io/library/nginx, not nginx).
+      - not (item.auto_update | default(true) | bool) or item.image is match('^[^/]*[.:][^/]*/|^localhost/')
+    fail_msg: >-
+      Each container needs a name (letters, digits, _ . -) and an image, with the registry
+      in it (e.g. docker.io/library/nginx) unless auto_update is false: {{ item }}
+    quiet: true
+  loop: "{{ containers }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
+- name: Create the quadlet folder
+  ansible.builtin.file:
+    path: "{{ quadlets_dir }}"
+    state: directory
+    mode: "0755"
+
+# Host folders for bind mounts (the part before the first ':' when it's a path).
+- name: Create the folders containers mount
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ containers | map(attribute='volumes', default=[]) | flatten | map('split', ':') | map('first') | select('match', '^/') | unique }}"
+
+- name: Write the quadlet units
+  ansible.builtin.template:
+    src: container.j2
+    dest: "{{ quadlets_dir }}/{{ item.name }}.container"
+    mode: "0644"
+  loop: "{{ containers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: quadlets_written
+
+- name: Stop containers that were removed
+  ansible.builtin.systemd_service:
+    name: "{{ item }}.service"
+    state: stopped
+  loop: "{{ containers_remove }}"
+  when: (quadlets_dir + '/' + item + '.container') is file
+  register: quadlets_stopped
+
+- name: Remove their quadlet units
+  ansible.builtin.file:
+    path: "{{ quadlets_dir }}/{{ item }}.container"
+    state: absent
+  loop: "{{ containers_remove }}"
+  register: quadlets_removed
+
+- name: Let systemd generate the container services
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: quadlets_written is changed or quadlets_removed is changed
+
+# A fresh dry run can't start services whose units it didn't write.
+- name: Start the containers (restart the ones that changed)
+  ansible.builtin.systemd_service:
+    name: "{{ item.item.name }}.service"
+    state: "{{ 'restarted' if item is changed else 'started' }}"
+  loop: "{{ quadlets_written.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: not (ansible_check_mode and item is changed)
+
+- name: Check for new images daily (containers with auto_update)
+  ansible.builtin.systemd_service:
+    name: podman-auto-update.timer
+    enabled: true
+    state: started
+  when: containers | selectattr('auto_update', 'defined') | rejectattr('auto_update') | list | length < containers | length

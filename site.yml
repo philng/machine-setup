@@ -2,6 +2,7 @@
 # Set up this machine. Safe to re-run.
 #   ansible-playbook site.yml -K                  # everything (desktop profile)
 #   ansible-playbook site.yml -K -e profile=server              # server profile
+#   ansible-playbook site.yml -e profile=coreos                 # Fedora CoreOS server
 #   ansible-playbook site.yml -K --tags flatpak   # one part
 #   ansible-playbook site.yml -K --check --diff   # dry run
 - name: Set up workstation
@@ -17,16 +18,17 @@
     # Linux needs root for Flatpaks and system settings. Homebrew refuses to run as root.
     # (Set per role because facts aren't known yet at the play level.)
     use_sudo: "{{ ansible_facts.os_family != 'Darwin' }}"
-    # "desktop" (default) or "server" (see vars/server.yml).
+    # "desktop" (default), "server" (vars/server.yml) or "coreos" (Fedora
+    # CoreOS: vars/server.yml, then vars/coreos.yml).
     profile: desktop
 
   pre_tasks:
     - name: Check the profile
       ansible.builtin.assert:
         that:
-          - profile in ['desktop', 'server']
+          - profile in ['desktop', 'server', 'coreos']
           - profile == 'desktop' or ansible_facts.os_family != 'Darwin'
-        fail_msg: "profile must be desktop or server (server is for Linux)."
+        fail_msg: "profile must be desktop, server or coreos (server and coreos are for Linux)."
         quiet: true
       tags: always
 
@@ -38,12 +40,31 @@
       register: ostree_booted
       tags: always
 
-    - name: Check this is Fedora Sway Atomic (or macOS)
+    - name: Check this is Fedora Sway Atomic or CoreOS (or macOS)
       ansible.builtin.assert:
         that: ansible_facts.os_family == 'Darwin' or ostree_booted.stat.exists
         fail_msg: >-
-          On Linux this setup is for Fedora Sway Atomic. Install it, then run ./bootstrap.sh,
-          which switches the machine to this repo's image.
+          On Linux this setup is for Fedora Sway Atomic or Fedora CoreOS. Install one, then
+          run ./bootstrap.sh, which switches the machine to this repo's image.
+        quiet: true
+      tags: always
+
+    - name: Check for Fedora CoreOS
+      ansible.builtin.command: grep -qE '^VARIANT_ID="?coreos"?$' /etc/os-release
+      register: coreos_check
+      changed_when: false
+      failed_when: false
+      check_mode: false   # read-only; also runs in --dry-run
+      when: ansible_facts.os_family != 'Darwin'
+      tags: always
+
+    - name: Check the profile matches the machine (coreos is only for, and the only profile for, CoreOS)
+      ansible.builtin.assert:
+        that: (profile == 'coreos') == (coreos_check.rc | default(1) == 0)
+        fail_msg: >-
+          {{ 'This is Fedora CoreOS: run ./bootstrap.sh --profile coreos.'
+             if coreos_check.rc | default(1) == 0
+             else 'The coreos profile is for Fedora CoreOS machines (see coreos/machine.bu).' }}
         quiet: true
       tags: always
 
@@ -58,13 +79,20 @@
       ansible.builtin.set_fact:
         machine_gui: >-
           {{ true if profile == 'desktop' or ansible_facts.os_family == 'Darwin'
+             else false if profile == 'coreos'
              else (machine_gui | bool if machine_gui is defined else sway_bin.stat.exists) }}
       tags: always
 
     - name: Load the server profile
       ansible.builtin.include_vars:
         file: "{{ playbook_dir }}/vars/server.yml"
-      when: profile == 'server'
+      when: profile in ['server', 'coreos']
+      tags: always
+
+    - name: Load the CoreOS profile (over the server profile)
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/vars/coreos.yml"
+      when: profile == 'coreos'
       tags: always
 
     - name: Load personal settings (vars/local.yml, written by bootstrap.sh; overrides everything above)
@@ -141,7 +169,19 @@
     - role: zsh           # antidote + zsh as login shell (after dotfiles)
       tags: zsh
       when: zsh_enabled | bool
-    - role: server        # your SSH keys (server profile)
+    - role: server        # your SSH keys (server and coreos profiles)
       become: "{{ use_sudo }}"
       tags: server
-      when: profile == 'server'
+      when: profile in ['server', 'coreos']
+    - role: auto_pull     # pull the repo and apply it on a timer (coreos profile)
+      become: "{{ use_sudo }}"
+      tags: auto_pull
+      when:
+        - ansible_facts.os_family != 'Darwin'
+        - auto_pull_enabled | default(false) | bool
+    - role: quadlets      # containers as Podman quadlets (Linux; vars/coreos.yml)
+      become: "{{ use_sudo }}"
+      tags: containers
+      when:
+        - ansible_facts.os_family != 'Darwin'
+        - (containers | default([]) | length > 0) or (containers_remove | default([]) | length > 0)

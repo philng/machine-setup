@@ -1,7 +1,8 @@
 # machine-setup
 
 Sets up my machines from scratch: Fedora Sway Atomic (desktop and server),
-macOS and Windows. Safe to re-run: a second run changes nothing.
+Fedora CoreOS (headless servers that run containers), macOS and Windows. Safe
+to re-run: a second run changes nothing.
 
 | | Fedora Sway Atomic | macOS |
 |---|---|---|
@@ -178,6 +179,90 @@ straight away, so VNC has a session to show: connect with TigerVNC Viewer over
 Tailscale and unlock with your Linux password (`remote_desktop_autologin: false`
 turns this off).
 
+## Fedora CoreOS
+
+For headless boxes that mostly run containers, and that you'd rather describe
+in files than set up by hand. An alternative to the Sway Atomic server above,
+not a replacement: pick per machine.
+
+| | Sway Atomic server | Fedora CoreOS |
+|---|---|---|
+| First boot | install from the ISO, run `bootstrap.sh` | unattended, from [`coreos/machine.bu`](coreos/machine.bu) |
+| System | `machine-setup-sway:server` image | `machine-setup-coreos:stable` image ([`bootc/Containerfile.coreos`](bootc/Containerfile.coreos)) |
+| Per-user setup | `bootstrap.sh --profile server` | `bootstrap.sh --profile coreos` |
+| GUI and VNC | optional | never |
+| Containers | by hand | the `containers` list, run as Podman quadlets |
+
+The CoreOS image is stock Fedora CoreOS plus the packages in
+[`bootc/packages/coreos.txt`](bootc/packages/coreos.txt) and the same server
+settings as the Sway server ([`bootc/server/`](bootc/server/)): key-only SSH,
+fail2ban, a firewall with only SSH open (and your tailnet), Tailscale, and
+updates downloaded in the background with a restart at 4am. It updates with
+rpm-ostree like every other machine here, so CoreOS's own updater (Zincati) is
+off. It's built and signed with the others.
+
+**New machine.** On any computer with this repo and podman (or `butane`):
+
+```sh
+coreos/render.sh --hostname nas        # writes coreos/nas.ign
+```
+
+That takes your SSH keys from `https://github.com/<you>.keys` (or `--keys
+file`), and asks for the same `read:packages` token as above
+(`MACHINE_SETUP_GHCR_TOKEN` without a terminal). The `.ign` file holds that
+token: it's gitignored, so keep it that way and delete it once the machine is
+installed. Then boot the [CoreOS live ISO](https://fedoraproject.org/coreos/download)
+on the machine and install with it:
+
+```sh
+sudo coreos-installer install /dev/nvme0n1 --ignition-file nas.ign
+```
+
+(For a VM, pass the `.ign` file the way your hypervisor takes Ignition.) On its
+first boot the machine sets up the `core` user with your keys, switches to
+this repo's image and restarts. Then SSH in as `core` and run the playbook:
+
+```sh
+git clone https://github.com/<you>/machine-setup.git ~/machine-setup
+~/machine-setup/bootstrap.sh --profile coreos
+```
+
+The coreos profile ([`vars/coreos.yml`](vars/coreos.yml)) is the server
+profile without a GUI: your SSH keys, zsh, vim, mise, Claude Code, git and
+dotfiles. The playbook refuses `--profile coreos` on anything but CoreOS, and
+asks for it on CoreOS.
+
+**Staying in step with the repo.** From then on the machine follows the repo
+by itself. A timer (`machine-setup-pull.timer`, two minutes after boot and
+every 30 minutes) fast-forwards `~/machine-setup` and runs the playbook when
+the commit changed, so a merge to main reaches the box within half an hour.
+`journalctl -u machine-setup-pull` shows what it did. Local commits that
+can't be fast-forwarded are left alone (it applies what's checked out). Set
+`auto_pull_enabled: false` to turn it off, or `auto_pull_interval` to change
+how often it runs. The system image updates separately, like every other
+machine here.
+
+**Containers.** List them in `vars/coreos.yml` (or per machine in
+`vars/local.yml`) and re-run:
+
+```yaml
+containers:
+  - name: uptime-kuma
+    image: docker.io/louislam/uptime-kuma:1
+    ports: ["3001:3001"]
+    volumes: ["/var/srv/uptime-kuma:/app/data:Z"]
+    env: {TZ: America/Los_Angeles}
+```
+
+Each becomes `/etc/containers/systemd/<name>.container`, which systemd runs as
+`<name>.service`: started at boot, restarted if it stops, and restarted when
+you change its entry. Host folders for volumes are created. Images update
+daily (`podman auto-update`) unless an entry has `auto_update: false`, so give
+the full image name with its registry. `options` adds any other quadlet
+`[Container]` line (`Network=host`, `Exec=...`). To remove one, move its name
+to `containers_remove`. The role isn't tied to CoreOS: the same list works on
+a Sway Atomic machine.
+
 ## Windows
 
 Ansible can't run on Windows, so Windows has its own script,
@@ -196,7 +281,7 @@ powershell -ExecutionPolicy Bypass -File windows\bootstrap.ps1
 ```
 
 `-WithWsl` also installs WSL with Fedora (a plain Fedora shell: `bootstrap.sh` is
-only for Sway Atomic and macOS). The app lists live at the top
+only for Sway Atomic, CoreOS and macOS). The app lists live at the top
 of the script, so keep them in step with `vars/apps.yml` by hand. CI lints the
 script and checks every winget ID exists on a Windows runner.
 
@@ -250,12 +335,14 @@ ansible-playbook site.yml -K --tags flatpak       # just one part
 ansible-playbook site.yml -K --check --diff       # dry run (or ./bootstrap.sh --dry-run)
 ```
 
-Tags: `packages`, `casks`, `macos`, `flatpak`, `tailscale`, `remote_desktop`, `jetbrains`, `dotfiles`, `vim`, `ghostty`, `mise`, `claude`, `git`, `zsh`, `server`.
+Tags: `packages`, `casks`, `macos`, `flatpak`, `tailscale`, `remote_desktop`, `jetbrains`, `dotfiles`, `vim`, `ghostty`, `mise`, `claude`, `git`, `zsh`, `server`, `containers`, `auto_pull`.
 
 ## Layout
 
 ```
 bootc/Containerfile   the Sway Atomic image (built by .github/workflows/image.yml)
+bootc/Containerfile.coreos  the Fedora CoreOS image
+coreos/machine.bu     first boot of a CoreOS machine (coreos/render.sh makes the .ign)
 bootc/packages/       the Linux package lists
 bootc/fonts.txt       the Nerd Fonts built into the image
 bootc/files/          system settings for every image; bootc/server/ for servers
@@ -263,6 +350,7 @@ bootc/nvidia.sh       NVIDIA's driver, for :desktop-nvidia
 site.yml              the playbook (localhost)
 vars/apps.yml         your app lists and settings (desktop profile)
 vars/server.yml       server profile overrides
+vars/coreos.yml       coreos profile overrides, and your containers
 vars/local.yml        per-machine settings (not committed)
 roles/packages        Homebrew formulae and taps (macOS)
 roles/casks           Homebrew casks (macOS)
@@ -271,7 +359,9 @@ roles/flatpak         Flathub remote + apps (Linux)
 roles/tailscale       join the tailnet with an auth key (Linux)
 roles/remote_desktop  wayvnc in your Sway session (Linux)
 roles/jetbrains_toolbox  JetBrains Toolbox from jetbrains.com (Linux)
-roles/server          your SSH keys (server profile)
+roles/server          your SSH keys (server and coreos profiles)
+roles/quadlets        containers as Podman quadlets
+roles/auto_pull       pull the repo and apply it on a timer (coreos profile)
 roles/git_setup       ~/.gitconfig, delta, gh logins, SSH key
 roles/dotfiles        your dotfiles repo, linked into ~
 roles/zsh             antidote + zsh login shell
@@ -282,6 +372,7 @@ roles/claude_code     Claude Code CLI (native installer)
 bootstrap.sh          first-run installer
 windows/bootstrap.ps1 Windows setup (winget)
 tests/atomic-vm-test.sh  end-to-end test in a throwaway Sway Atomic VM
+tests/coreos-vm-test.sh  end-to-end test in a throwaway Fedora CoreOS VM
 tests/mac-test.sh     the macOS checks (CI runner or tests/mac-vm-test.sh)
 ```
 
@@ -302,6 +393,12 @@ bootc-image-builder, boots it, copies this working tree in (uncommitted changes
 included), runs `./bootstrap.sh`, restarts, runs the playbook again expecting
 `changed=0`, then checks the packages, firewall, SSH, Flatpaks and so on, and
 prints PASS/FAIL. The VM is deleted afterwards. Needs a Linux x86_64 host with KVM.
+
+`tests/coreos-vm-test.sh` does the same for Fedora CoreOS, the way a real
+machine is set up: it builds the CoreOS image and serves it from a registry
+on your machine, boots stock CoreOS with `coreos/machine.bu`, waits for it to
+switch to the image, then runs `./bootstrap.sh --profile coreos` (with a test
+container) and checks the result.
 
 ### On a Mac (Apple Silicon)
 
@@ -327,6 +424,7 @@ Actions tab for any branch (optionally with a dotfiles branch to test). After
 
 - the Sway Atomic VM test for the desktop and the server profile, with the repo
   owner's dotfiles;
+- the Fedora CoreOS VM test;
 - a build of the `:desktop-nvidia` image (it can't boot without an NVIDIA card);
 - `tests/mac-test.sh` on a macOS runner;
 - a Windows job that lints `windows/bootstrap.ps1` and checks every winget ID.

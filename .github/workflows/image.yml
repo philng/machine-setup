@@ -2,6 +2,8 @@ name: Image
 
 # Builds the Sway Atomic bootc images (bootc/Containerfile) and pushes them to
 #   ghcr.io/<owner>/machine-setup-sway:desktop, :desktop-nvidia and :server
+# and the Fedora CoreOS image (bootc/Containerfile.coreos) to
+#   ghcr.io/<owner>/machine-setup-coreos:stable
 # weekly (to pick up Fedora's updates), when bootc/ changes on main, and by
 # hand. (Pull requests test them in test.yml: a VM built from the image.)
 # Then builds a test VM disk from the desktop and server images and pushes it
@@ -34,10 +36,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { tag: desktop, profile: desktop, nvidia: "false" }
-          - { tag: desktop-nvidia, profile: desktop, nvidia: "true" }
-          - { tag: server, profile: server, nvidia: "false" }
-    name: build (${{ matrix.tag }})
+          - { image: machine-setup-sway, containerfile: bootc/Containerfile, tag: desktop, profile: desktop, nvidia: "false" }
+          - { image: machine-setup-sway, containerfile: bootc/Containerfile, tag: desktop-nvidia, profile: desktop, nvidia: "true" }
+          - { image: machine-setup-sway, containerfile: bootc/Containerfile, tag: server, profile: server, nvidia: "false" }
+          - { image: machine-setup-coreos, containerfile: bootc/Containerfile.coreos, tag: stable, profile: server, nvidia: "false" }
+    name: build (${{ matrix.image }}:${{ matrix.tag }})
     steps:
       - uses: actions/checkout@v4
 
@@ -77,10 +80,10 @@ jobs:
             printf '%s' "$AKMODS_CERT" | base64 -d > "$RUNNER_TEMP/akmods_cert"
             secrets=(--secret "id=akmods_key,src=$RUNNER_TEMP/akmods_key" --secret "id=akmods_cert,src=$RUNNER_TEMP/akmods_cert")
           fi
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/machine-setup-sway"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}"
           DATE="$(date +%Y%m%d)"
           printf 'IMAGE=%s\nDATE=%s\n' "$IMAGE" "$DATE" >> "$GITHUB_ENV"
-          sudo podman build --pull=newer --layers=false -f bootc/Containerfile \
+          sudo podman build --pull=newer --layers=false -f ${{ matrix.containerfile }} \
             --build-arg PROFILE=${{ matrix.profile }} --build-arg NVIDIA=${{ matrix.nvidia }} \
             --build-arg IMAGE_REPO="$IMAGE" \
             ${secrets[@]+"${secrets[@]}"} \

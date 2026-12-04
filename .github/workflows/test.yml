@@ -28,6 +28,8 @@ jobs:
   #   windows/                               the windows job
   #   Mac-only roles and tests               the macos job
   #   bootc/, Linux-only roles and tests     the Fedora VM tests (+ NVIDIA build for bootc/)
+  #   CoreOS-only files (coreos/, Containerfile.coreos, vars/coreos.yml, quadlets)  the CoreOS VM test
+  #   (the CoreOS VM test also runs whenever the Sway Atomic ones do)
   #   shared Ansible (site.yml, shared roles, bootstrap.sh...)  macos + Fedora VM tests
   #   vars/apps.yml                          those + windows (bootstrap.ps1 mirrors it)
   #   .github/workflows/                     everything
@@ -44,6 +46,8 @@ jobs:
       linux: ${{ steps.diff.outputs.linux }}
       nvidia: ${{ steps.diff.outputs.nvidia }}
       bootc: ${{ steps.diff.outputs.bootc }}
+      coreos: ${{ steps.diff.outputs.coreos }}
+      coreos_image: ${{ steps.diff.outputs.coreos_image }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,11 +58,11 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          set_all() { for k in code windows mac linux nvidia bootc; do echo "$k=$1" >> "$GITHUB_OUTPUT"; done; }
+          set_all() { for k in code windows mac linux nvidia bootc coreos coreos_image; do echo "$k=$1" >> "$GITHUB_OUTPUT"; done; }
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             set_all true; exit 0
           fi
-          code=false windows=false mac=false linux=false nvidia=false bootc=false
+          code=false windows=false mac=false linux=false nvidia=false bootc=false coreos=false coreos_image=false
           while read -r f; do
             [ -z "$f" ] && continue
             echo "$f"
@@ -68,8 +72,10 @@ jobs:
             code=true
             case "$f" in
               windows/*) windows=true ;;
+              bootc/Containerfile.coreos|bootc/packages/coreos.txt) coreos=true coreos_image=true ;;
+              coreos/*|roles/quadlets/*|roles/auto_pull/*|vars/coreos.yml|tests/coreos-vm-test.sh|tests/vm-coreos-vars.yml) coreos=true ;;
               roles/casks/*|roles/macos/*|roles/packages/*|tests/mac-*.sh) mac=true ;;
-              bootc/*) linux=true nvidia=true bootc=true ;;
+              bootc/*) linux=true nvidia=true bootc=true coreos_image=true ;;   # bootc/server/ etc. go into the CoreOS image too
               roles/flatpak/*|roles/tailscale/*|roles/remote_desktop/*|roles/jetbrains_toolbox/*|roles/server/*) linux=true ;;
               tests/atomic-vm-test.sh|tests/vm-desktop-vars.yml|vars/server.yml) linux=true ;;
               .github/workflows/*) windows=true mac=true linux=true nvidia=true ;;
@@ -77,12 +83,13 @@ jobs:
               *) mac=true linux=true ;;   # shared Ansible (site.yml, roles, bootstrap.sh...)
             esac
           done <<< "$(git diff --name-only "$BASE...$HEAD")"
+          [ "$linux" = true ] && coreos=true
           if [ "$DRAFT" = true ]; then
             echo "Draft pull request: lint only."
-            windows=false mac=false linux=false nvidia=false
+            windows=false mac=false linux=false nvidia=false coreos=false
           fi
-          printf 'code=%s\nwindows=%s\nmac=%s\nlinux=%s\nnvidia=%s\nbootc=%s\n' \
-            "$code" "$windows" "$mac" "$linux" "$nvidia" "$bootc" | tee -a "$GITHUB_OUTPUT"
+          printf 'code=%s\nwindows=%s\nmac=%s\nlinux=%s\nnvidia=%s\nbootc=%s\ncoreos=%s\ncoreos_image=%s\n' \
+            "$code" "$windows" "$mac" "$linux" "$nvidia" "$bootc" "$coreos" "$coreos_image" | tee -a "$GITHUB_OUTPUT"
 
   lint:
     needs: changes
@@ -97,7 +104,9 @@ jobs:
       - name: ansible-lint
         run: ansible-lint
       - name: shellcheck
-        run: shellcheck bootstrap.sh tests/*.sh
+        run: shellcheck bootstrap.sh tests/*.sh coreos/*.sh
+      - name: Check coreos/machine.bu
+        run: coreos/render.sh --check
 
   macos:
     needs: changes
@@ -214,6 +223,60 @@ jobs:
           path: ~/.cache/machine-setup-vm/logs/
           if-no-files-found: ignore
 
+  # Fedora CoreOS: boots stock CoreOS with coreos/machine.bu, lets it switch
+  # to this repo's CoreOS image, then runs bootstrap.sh --profile coreos.
+  coreos-vm:
+    needs: changes
+    if: needs.changes.outputs.coreos == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: read   # pull the published image
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
+
+      # Unless the pull request changes what goes into the CoreOS image, test
+      # the published one instead of building it again (falls back to building).
+      - name: Log in to GHCR
+        if: needs.changes.outputs.coreos_image != 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Run VM test
+        env:
+          CPUS: 4
+          MEM_MB: 8192
+          PULL: ${{ needs.changes.outputs.coreos_image != 'true' }}
+        run: |
+          args=(--github-user ${{ github.repository_owner }}
+                --dotfiles-version ${{ inputs.dotfiles_version || 'HEAD' }})
+          if [ "$PULL" = true ]; then
+            args+=(--pull-image "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/machine-setup-coreos:stable")
+          fi
+          tests/coreos-vm-test.sh "${args[@]}"
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coreos-vm-test-logs
+          path: ~/.cache/machine-setup-vm/logs/
+          if-no-files-found: ignore
+
   # The NVIDIA image can't be booted without an NVIDIA GPU; check it builds
   # (the driver compiles for the image's kernel).
   image-nvidia:
@@ -238,7 +301,7 @@ jobs:
   # Merges a pull request once every test above passes. Skipped for drafts,
   # for PRs labelled "no-automerge", and for PRs from forks.
   automerge:
-    needs: [changes, lint, macos, windows, fedora-atomic-vm, image-nvidia]
+    needs: [changes, lint, macos, windows, fedora-atomic-vm, coreos-vm, image-nvidia]
     # always() so it still runs when tests are skipped (docs-only or
     # single-platform PRs); it merges only if nothing failed or was cancelled.
     if: >-

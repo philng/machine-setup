@@ -1,0 +1,28 @@
+# Fedora CoreOS profile, loaded over vars/apps.yml and vars/server.yml by
+# ./bootstrap.sh --profile coreos. Runs on the CoreOS image
+# (ghcr.io/<owner>/machine-setup-coreos:stable, bootc/Containerfile.coreos),
+# which a new machine switches to on its first boot (coreos/machine.bu).
+# Always headless: no Flatpaks, Toolbox, Ghostty or VNC. Your SSH keys, zsh,
+# vim, mise, Claude Code, git and dotfiles are set up as on any server.
+
+# Pull this repo every auto_pull_interval (and at boot) and run the playbook
+# when the commit changed, so a merge to main reaches the machine on its own.
+# Logs: journalctl -u machine-setup-pull. vars/local.yml settings still apply.
+auto_pull_enabled: true
+auto_pull_interval: 30min
+
+# Containers, run by systemd as Podman quadlets (roles/quadlets). One entry
+# per container; only name and image are required:
+#   - name: uptime-kuma                     # service: uptime-kuma.service
+#     image: docker.io/louislam/uptime-kuma:1
+#     ports: ["3001:3001"]                  # host:container
+#     volumes: ["/var/srv/uptime-kuma:/app/data:Z"]   # host dirs are created
+#     env: {TZ: America/Los_Angeles}
+#     auto_update: true                     # default: pull new images daily
+#     options: ["Network=host"]             # extra [Container] lines
+# Open a port beyond your tailnet with firewall-cmd, or reach it over
+# Tailscale. Per-machine lists go in vars/local.yml.
+containers: []
+
+# Names of containers to stop and remove.
+containers_remove: []

@@ -1,0 +1,28 @@
+#!/bin/bash
+# Managed by machine-setup (roles/auto_pull). Run by machine-setup-pull.timer:
+# fast-forwards {{ playbook_dir }} to its upstream branch and runs the playbook
+# when the checked-out commit isn't the one last applied. Logs:
+#   journalctl -u machine-setup-pull
+set -euo pipefail
+cd {{ playbook_dir | quote }}
+state="${XDG_STATE_HOME:-$HOME/.local/state}/machine-setup"
+mkdir -p "$state"
+
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "{{ playbook_dir }} isn't a git checkout; nothing to pull."
+  exit 0
+fi
+if ! git pull --ff-only --quiet; then
+  echo "Couldn't fast-forward (local commits or changes?); applying what's checked out." >&2
+fi
+
+head="$(git rev-parse HEAD)"
+if [ "$head" = "$(cat "$state/applied" 2>/dev/null || true)" ]; then
+  echo "Already at $head; nothing to do."
+  exit 0
+fi
+
+echo "Applying $(git log -1 --format='%h %s')"
+ansible-galaxy collection install -r requirements.yml
+ansible-playbook site.yml -e profile={{ profile }}{{ ' -e machine_gui=false' if not machine_gui | bool else '' }}
+echo "$head" > "$state/applied"

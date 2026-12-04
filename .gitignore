@@ -2,3 +2,4 @@ collections/
 *.retry
 .ansible/
 vars/local.yml
+coreos/*.ign

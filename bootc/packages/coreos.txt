@@ -1,0 +1,17 @@
+# Added to the Fedora CoreOS image (bootc/Containerfile.coreos), one package
+# per line; # starts a comment. CoreOS already has podman, curl and sshd.
+git
+ansible-core             # runs the playbook (bootstrap.sh --profile coreos)
+zsh
+vim-enhanced
+gh                       # GitHub CLI
+fzf
+bat
+btop
+eza
+git-delta                # nicer git diffs (configured by the git role)
+tailscale
+tmux
+fail2ban
+python3-systemd          # fail2ban reads the journal (backend = systemd)
+firewalld                # CoreOS has no firewall of its own

@@ -1,0 +1,5 @@
+---
+# Keep the machine in step with the repo: pull it on a timer and run the
+# playbook when the commit changed (see templates/machine-setup-pull.sh.j2).
+auto_pull_enabled: false
+auto_pull_interval: 30min
