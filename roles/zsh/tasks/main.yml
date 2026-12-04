@@ -50,12 +50,30 @@
           bindkey '^[[A' history-substring-search-up
           bindkey '^[[B' history-substring-search-down
 
+# Which zsh to use as the login shell. `which zsh` alone gives different
+# answers depending on PATH (on Fedora both /usr/bin/zsh and /usr/sbin/zsh
+# exist, as /usr/sbin is merged into /usr/bin), so runs from a login shell and
+# from systemd would keep flipping the shell. Keep the user's current shell if
+# it's already a working zsh, else take the first zsh listed in /etc/shells,
+# else whatever `command -v` finds.
 - name: Find zsh
-  ansible.builtin.command: which zsh
+  ansible.builtin.shell: |
+    set -eu
+    current="$(getent passwd {{ target_user | quote }} || true)"
+    current="${current##*:}"
+    case "$current" in
+      */zsh) if [ -x "$current" ]; then echo "$current"; exit 0; fi ;;
+    esac
+    while read -r p; do
+      case "$p" in /*/zsh) if [ -x "$p" ]; then echo "$p"; exit 0; fi ;; esac
+    done < /etc/shells
+    command -v zsh
   register: zsh_path
   changed_when: false
   check_mode: false   # read-only; also runs in --dry-run
-  when: zsh_set_default_shell | bool
+  when:
+    - zsh_set_default_shell | bool
+    - ansible_facts.os_family != 'Darwin'
 
 # macOS already uses zsh as the login shell.
 - name: Make zsh the login shell for {{ target_user }}
