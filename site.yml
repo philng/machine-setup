@@ -3,6 +3,7 @@
 #   ansible-playbook site.yml -K                  # everything (desktop profile)
 #   ansible-playbook site.yml -K -e profile=server              # server profile
 #   ansible-playbook site.yml -e profile=coreos                 # Fedora CoreOS server
+#   ansible-playbook site.yml -K -e profile=wsl                 # Fedora WSL (CLI tools only)
 #   ansible-playbook site.yml -K --tags flatpak   # one part
 #   ansible-playbook site.yml -K --check --diff   # dry run
 - name: Set up workstation
@@ -18,17 +19,18 @@
     # Linux needs root for Flatpaks and system settings. Homebrew refuses to run as root.
     # (Set per role because facts aren't known yet at the play level.)
     use_sudo: "{{ ansible_facts.os_family != 'Darwin' }}"
-    # "desktop" (default), "server" (vars/server.yml) or "coreos" (Fedora
-    # CoreOS: vars/server.yml, then vars/coreos.yml).
+    # "desktop" (default), "server" (vars/server.yml), "coreos" (Fedora
+    # CoreOS: vars/server.yml, then vars/coreos.yml) or "wsl" (the Fedora WSL
+    # distro on Windows: only the per-user setup of your shell and CLI tools).
     profile: desktop
 
   pre_tasks:
     - name: Check the profile
       ansible.builtin.assert:
         that:
-          - profile in ['desktop', 'server', 'coreos']
+          - profile in ['desktop', 'server', 'coreos', 'wsl']
           - profile == 'desktop' or ansible_facts.os_family != 'Darwin'
-        fail_msg: "profile must be desktop, server or coreos (server and coreos are for Linux)."
+        fail_msg: "profile must be desktop, server, coreos or wsl (server, coreos and wsl are for Linux)."
         quiet: true
       tags: always
 
@@ -40,12 +42,17 @@
       register: ostree_booted
       tags: always
 
-    - name: Check this is Fedora Sway Atomic or CoreOS (or macOS)
+    # The wsl profile is plain Fedora (the WSL distro), with packages from
+    # dnf (wsl/packages.txt, installed by bootstrap.sh) instead of the image.
+    - name: Check this is Fedora Sway Atomic or CoreOS (or macOS, or Fedora for the wsl profile)
       ansible.builtin.assert:
-        that: ansible_facts.os_family == 'Darwin' or ostree_booted.stat.exists
+        that: >-
+          ansible_facts.os_family == 'Darwin' or ostree_booted.stat.exists
+          or (profile == 'wsl' and ansible_facts.distribution == 'Fedora')
         fail_msg: >-
-          On Linux this setup is for Fedora Sway Atomic or Fedora CoreOS. Install one, then
-          run ./bootstrap.sh, which switches the machine to this repo's image.
+          On Linux this setup is for Fedora Sway Atomic or Fedora CoreOS (or Fedora in
+          WSL, with -e profile=wsl). Install one, then run ./bootstrap.sh, which
+          switches the machine to this repo's image.
         quiet: true
       tags: always
 
@@ -79,7 +86,7 @@
       ansible.builtin.set_fact:
         machine_gui: >-
           {{ true if profile == 'desktop' or ansible_facts.os_family == 'Darwin'
-             else false if profile == 'coreos'
+             else false if profile in ['coreos', 'wsl']
              else (machine_gui | bool if machine_gui is defined else sway_bin.stat.exists) }}
       tags: always
 
@@ -130,6 +137,7 @@
       tags: tailscale
       when:
         - ansible_facts.os_family != 'Darwin'
+        - profile != 'wsl'   # WSL uses the Windows app's connection
         - tailscale_authkey | default('') | length > 0
     - role: remote_desktop   # wayvnc in your Sway session (Linux)
       become: "{{ use_sudo }}"
@@ -184,4 +192,5 @@
       tags: containers
       when:
         - ansible_facts.os_family != 'Darwin'
+        - profile != 'wsl'
         - (containers | default([]) | length > 0) or (containers_remove | default([]) | length > 0)

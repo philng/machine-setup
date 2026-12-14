@@ -29,6 +29,8 @@ jobs:
   #   Mac-only roles and tests               the macos job
   #   bootc/, Linux-only roles and tests     the Fedora VM tests (+ NVIDIA build for bootc/)
   #   CoreOS-only files (coreos/, Containerfile.coreos, vars/coreos.yml, quadlets)  the CoreOS VM test
+  #   wsl/, tests/wsl-test.sh                the WSL (Fedora container) test
+  #   (the WSL test also runs whenever the macOS or Fedora VM tests do)
   #   (the CoreOS VM test also runs whenever the Sway Atomic ones do)
   #   shared Ansible (site.yml, shared roles, bootstrap.sh...)  macos + Fedora VM tests
   #   vars/apps.yml                          those + windows (bootstrap.ps1 mirrors it)
@@ -48,6 +50,7 @@ jobs:
       bootc: ${{ steps.diff.outputs.bootc }}
       coreos: ${{ steps.diff.outputs.coreos }}
       coreos_image: ${{ steps.diff.outputs.coreos_image }}
+      wsl: ${{ steps.diff.outputs.wsl }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,11 +61,11 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          set_all() { for k in code windows mac linux nvidia bootc coreos coreos_image; do echo "$k=$1" >> "$GITHUB_OUTPUT"; done; }
+          set_all() { for k in code windows mac linux nvidia bootc coreos coreos_image wsl; do echo "$k=$1" >> "$GITHUB_OUTPUT"; done; }
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             set_all true; exit 0
           fi
-          code=false windows=false mac=false linux=false nvidia=false bootc=false coreos=false coreos_image=false
+          code=false windows=false mac=false linux=false nvidia=false bootc=false coreos=false coreos_image=false wsl=false
           while read -r f; do
             [ -z "$f" ] && continue
             echo "$f"
@@ -72,6 +75,7 @@ jobs:
             code=true
             case "$f" in
               windows/*) windows=true ;;
+              wsl/*|tests/wsl-test.sh) wsl=true ;;
               bootc/Containerfile.coreos|bootc/packages/coreos.txt) coreos=true coreos_image=true ;;
               coreos/*|roles/quadlets/*|roles/auto_pull/*|vars/coreos.yml|tests/coreos-vm-test.sh|tests/vm-coreos-vars.yml) coreos=true ;;
               roles/casks/*|roles/macos/*|roles/packages/*|tests/mac-*.sh) mac=true ;;
@@ -84,12 +88,13 @@ jobs:
             esac
           done <<< "$(git diff --name-only "$BASE...$HEAD")"
           [ "$linux" = true ] && coreos=true
+          if [ "$linux" = true ] || [ "$mac" = true ]; then wsl=true; fi
           if [ "$DRAFT" = true ]; then
             echo "Draft pull request: lint only."
-            windows=false mac=false linux=false nvidia=false coreos=false
+            windows=false mac=false linux=false nvidia=false coreos=false wsl=false
           fi
-          printf 'code=%s\nwindows=%s\nmac=%s\nlinux=%s\nnvidia=%s\nbootc=%s\ncoreos=%s\ncoreos_image=%s\n' \
-            "$code" "$windows" "$mac" "$linux" "$nvidia" "$bootc" "$coreos" "$coreos_image" | tee -a "$GITHUB_OUTPUT"
+          printf 'code=%s\nwindows=%s\nmac=%s\nlinux=%s\nnvidia=%s\nbootc=%s\ncoreos=%s\ncoreos_image=%s\nwsl=%s\n' \
+            "$code" "$windows" "$mac" "$linux" "$nvidia" "$bootc" "$coreos" "$coreos_image" "$wsl" | tee -a "$GITHUB_OUTPUT"
 
   lint:
     needs: changes
@@ -134,6 +139,20 @@ jobs:
       - name: Check winget package IDs exist
         shell: pwsh
         run: ./windows/bootstrap.ps1 -CheckOnly
+
+  # The wsl profile (Fedora in WSL on Windows), run in a Fedora container:
+  # GitHub's Windows runners can't run WSL 2.
+  wsl:
+    needs: changes
+    if: needs.changes.outputs.wsl == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the setup in Fedora and check the result
+        run: |
+          tests/wsl-test.sh --github-user ${{ github.repository_owner }} \
+            --dotfiles-version ${{ inputs.dotfiles_version || 'HEAD' }}
 
   fedora-atomic-vm:
     needs: changes
@@ -301,7 +320,7 @@ jobs:
   # Merges a pull request once every test above passes. Skipped for drafts,
   # for PRs labelled "no-automerge", and for PRs from forks.
   automerge:
-    needs: [changes, lint, macos, windows, fedora-atomic-vm, coreos-vm, image-nvidia]
+    needs: [changes, lint, macos, windows, wsl, fedora-atomic-vm, coreos-vm, image-nvidia]
     # always() so it still runs when tests are skipped (docs-only or
     # single-platform PRs); it merges only if nothing failed or was cancelled.
     if: >-
