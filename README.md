@@ -1,7 +1,8 @@
 # machine-setup
 
 Sets up my machines from scratch: Fedora Sway Atomic (desktop and server),
-Fedora CoreOS (headless servers that run containers), macOS and Windows. Safe
+Fedora CoreOS (headless servers that run containers), macOS and Windows (with
+the terminal side in Fedora on WSL). Safe
 to re-run: a second run changes nothing.
 
 | | Fedora Sway Atomic | macOS |
@@ -276,14 +277,33 @@ them), then signs you in to GitHub with `gh`. It's safe to re-run.
 ```powershell
 git clone https://github.com/<you>/machine-setup.git
 cd machine-setup
-powershell -ExecutionPolicy Bypass -File windows\bootstrap.ps1
-# optional: -GitUserName "..." -GitUserEmail "..." -WithWsl
+powershell -ExecutionPolicy Bypass -File windows\bootstrap.ps1 -WithWsl
+# optional: -GitUserName "..." -GitUserEmail "..."
 ```
 
-`-WithWsl` also installs WSL with Fedora (a plain Fedora shell: `bootstrap.sh` is
-only for Sway Atomic, CoreOS and macOS). The app lists live at the top
-of the script, so keep them in step with `vars/apps.yml` by hand. CI lints the
-script and checks every winget ID exists on a Windows runner.
+**With `-WithWsl`** (recommended) your terminal lives in Fedora on WSL, set up
+like the Linux and macOS machines. The script installs the Fedora WSL distro
+(the first time, WSL may need a reboot and asks you to create a Linux user;
+re-run the script afterwards), clones this checkout to `~/machine-setup` in
+Fedora and runs `bootstrap.sh` there, which picks the `wsl` profile by itself.
+That installs the CLI tools with dnf ([`wsl/packages.txt`](wsl/packages.txt):
+git, gh, zsh, vim, fzf, bat, btop, eza, delta), then runs the per-user roles:
+dotfiles, zsh with antidote as your shell, vim-plug, mise + uv, Claude Code, git
+settings with an SSH key, and the gh sign-in. It asks for your Linux password
+for sudo. Later runs pull the Windows checkout into `~/machine-setup` first, or
+run `~/machine-setup/bootstrap.sh` from Fedora directly.
+
+Windows then keeps only the GUI apps, Windows Terminal and the font, Tailscale
+(WSL shares its connection), Git and gh; it leaves out vim, fzf, bat, btop, eza,
+delta, mise + uv and Claude Code (copies an earlier run installed stay until you
+`winget uninstall` them). In VS Code, install the WSL extension and run `code .`
+from Fedora; JetBrains IDEs open WSL projects too.
+
+Without `-WithWsl`, everything is installed on Windows itself. The app lists
+live at the top of the script, so keep them in step with `vars/apps.yml` by
+hand. CI lints the script and checks every winget ID exists on a Windows runner,
+and runs the `wsl` profile in a Fedora container (`tests/wsl-test.sh`), since
+the runners can't run WSL.
 
 ## Adding or removing apps
 
@@ -370,7 +390,9 @@ roles/ghostty         starter Ghostty config
 roles/mise            mise + uv
 roles/claude_code     Claude Code CLI (native installer)
 bootstrap.sh          first-run installer
-windows/bootstrap.ps1 Windows setup (winget)
+windows/bootstrap.ps1 Windows setup (winget), and the WSL setup with -WithWsl
+wsl/packages.txt      packages for the Fedora WSL distro (--profile wsl)
+tests/wsl-test.sh     the wsl profile in a throwaway Fedora container
 tests/atomic-vm-test.sh  end-to-end test in a throwaway Sway Atomic VM
 tests/coreos-vm-test.sh  end-to-end test in a throwaway Fedora CoreOS VM
 tests/mac-test.sh     the macOS checks (CI runner or tests/mac-vm-test.sh)

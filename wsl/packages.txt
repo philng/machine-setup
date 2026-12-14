@@ -1,0 +1,21 @@
+# Installed with dnf by bootstrap.sh in the Fedora WSL distro (--profile wsl),
+# which can't use this repo's image. One package per line; # starts a comment.
+# Keep the CLI tools in step with bootc/packages/common.txt.
+git
+ansible-core             # runs the playbook
+zsh
+vim-enhanced
+gh                       # GitHub CLI
+fzf
+bat
+btop
+eza
+git-delta                # nicer git diffs (configured by the git role)
+# Not in the minimal WSL image, but the roles need them:
+curl                     # mise and Claude Code installers
+tar
+gzip
+openssh-clients          # ssh-keygen for the SSH key
+hostname
+findutils
+procps-ng

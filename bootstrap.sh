@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# Fresh-machine setup for Fedora Sway Atomic, Fedora CoreOS or macOS.
+# Fresh-machine setup for Fedora Sway Atomic, Fedora CoreOS, macOS or the
+# Fedora WSL distro on Windows.
 #   ./bootstrap.sh                 # from a checkout of this repo
 #   REPO_URL=https://github.com/<you>/machine-setup.git bash <(curl -fsSL <raw URL of this file>)
 #   ./bootstrap.sh --profile server [--headless]   # server profile
 #   ./bootstrap.sh --profile coreos                # Fedora CoreOS server (coreos/)
+#   ./bootstrap.sh --profile wsl                   # Fedora WSL (picked automatically there)
 #   ./bootstrap.sh --dry-run       # show what would change, change nothing
 # Extra args go to ansible-playbook, e.g.  ./bootstrap.sh --tags packages
 set -euo pipefail
 
 # Our own options; everything else is passed through to ansible-playbook.
-PROFILE=desktop
+PROFILE=""
 GUI=""
 DRY_RUN=""
 ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --profile) PROFILE="${2:?--profile needs desktop, server or coreos}"; shift 2 ;;
+    --profile) PROFILE="${2:?--profile needs desktop, server, coreos or wsl}"; shift 2 ;;
     --profile=*) PROFILE="${1#*=}"; shift ;;
     --server) PROFILE=server; shift ;;
     --gui) GUI=true; shift ;;
@@ -24,9 +26,13 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift ;;
   esac
 done
-case "$PROFILE" in desktop|server|coreos) ;; *) echo "--profile must be desktop, server or coreos" >&2; exit 2 ;; esac
-# CoreOS machines are always headless.
-[ "$PROFILE" = coreos ] && GUI=false
+# Inside WSL the wsl profile is the only one that fits.
+if [ -z "$PROFILE" ]; then
+  if grep -qiE 'microsoft|wsl' /proc/sys/kernel/osrelease 2>/dev/null; then PROFILE=wsl; else PROFILE=desktop; fi
+fi
+case "$PROFILE" in desktop|server|coreos|wsl) ;; *) echo "--profile must be desktop, server, coreos or wsl" >&2; exit 2 ;; esac
+# CoreOS machines and WSL are always headless (WSL's GUI apps are Windows').
+case "$PROFILE" in coreos|wsl) GUI=false ;; esac
 ARGS=(-e "profile=$PROFILE" ${GUI:+-e "machine_gui=$GUI"} ${DRY_RUN:+--check --diff} ${ARGS[@]+"${ARGS[@]}"})
 set -- "${ARGS[@]}"
 
@@ -52,12 +58,17 @@ if [ "$OS" = "Darwin" ]; then
     [ -x "$b" ] && eval "$("$b" shellenv)" && break
   done
   brew install git ansible
+elif [ "$PROFILE" = wsl ]; then
+  # Plain Fedora (the WSL distro): no image, so packages come from dnf, once
+  # the checkout (and wsl/packages.txt) is in place below.
+  [ -f /etc/fedora-release ] || { echo "The wsl profile is for the Fedora WSL distro." >&2; exit 1; }
+  command -v git >/dev/null 2>&1 || sudo dnf install -y git
 elif [ -e /run/ostree-booted ]; then
   # Fedora Sway Atomic or CoreOS: Ansible comes with this repo's image (switched to below).
   command -v git >/dev/null 2>&1 || { echo "git is missing; is this Fedora Sway Atomic or CoreOS?" >&2; exit 1; }
 else
   echo "On Linux this setup is for Fedora Sway Atomic (https://fedoraproject.org/atomic-desktops/sway/)" >&2
-  echo "or Fedora CoreOS (see coreos/machine.bu)." >&2
+  echo "or Fedora CoreOS (see coreos/machine.bu), or Fedora in WSL (--profile wsl)." >&2
   echo "Install it, then run this again." >&2
   exit 1
 fi
@@ -79,11 +90,22 @@ else
 fi
 cd "$DEST"
 
+# --- Fedora WSL: packages from dnf -------------------------------------------
+if [ "$PROFILE" = wsl ]; then
+  mapfile -t wsl_packages < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' wsl/packages.txt)
+  if [ -n "$DRY_RUN" ]; then
+    echo "==> Dry run: would install with dnf: ${wsl_packages[*]}"
+  elif ! rpm -q "${wsl_packages[@]}" >/dev/null 2>&1; then
+    echo "==> Installing packages with dnf"
+    sudo dnf install -y "${wsl_packages[@]}"
+  fi
+fi
+
 # --- Fedora Sway Atomic / CoreOS: switch to this repo's image ------------------
 # The image (bootc/) brings the packages and system settings. Its address
 # comes from this checkout's GitHub owner, or MACHINE_SETUP_IMAGE.
 # (A CoreOS machine set up from coreos/machine.bu is on it already.)
-if [ "$OS" != Darwin ]; then
+if [ "$OS" != Darwin ] && [ "$PROFILE" != wsl ]; then
   owner="$(git remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p' | tr "[:upper:]" "[:lower:]" || true)"
   if [ "$PROFILE" = coreos ]; then IMAGE_NAME=machine-setup-coreos; else IMAGE_NAME=machine-setup-sway; fi
   IMAGE="${MACHINE_SETUP_IMAGE:-ghcr.io/$owner/$IMAGE_NAME}"
@@ -182,6 +204,8 @@ yaml_str() { printf "'%s'" "${1//\'/\'\'}"; }
 # Kept in vars/local.yml (not committed), which overrides vars/apps.yml and
 # vars/server.yml. Edit it to change these, or to override anything else.
 LOCAL_VARS="$DEST/vars/local.yml"
+# Your git name and email can also come from MACHINE_SETUP_GIT_NAME and
+# MACHINE_SETUP_GIT_EMAIL (windows/bootstrap.ps1 passes them into WSL).
 if [ -z "$DRY_RUN" ] && [ ! -f "$LOCAL_VARS" ] && have_tty; then
   echo "==> First run: a few personal settings (saved in vars/local.yml)"
   # Guess the GitHub user from gh, or from the owner of this checkout's remote.
@@ -189,15 +213,16 @@ if [ -z "$DRY_RUN" ] && [ ! -f "$LOCAL_VARS" ] && have_tty; then
   if [ -z "$gh_guess" ]; then
     gh_guess="$(git remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+)/.*#\1#p')"
   fi
-  if [ "$PROFILE" != desktop ]; then
+  if [ "$PROFILE" != desktop ] && [ "$PROFILE" != wsl ]; then
     why="its public SSH keys will be allowed to log in"
   else
     why="used for your dotfiles repo"
   fi
   github_user="$(ask "    GitHub username ($why)${gh_guess:+ [$gh_guess]}: ")"
   github_user="${github_user:-$gh_guess}"
-  git_name="" git_email=""
-  if [ "$PROFILE" = desktop ] && [ -z "$(git config --global user.name 2>/dev/null || true)" ]; then
+  git_name="${MACHINE_SETUP_GIT_NAME:-}" git_email="${MACHINE_SETUP_GIT_EMAIL:-}"
+  if { [ "$PROFILE" = desktop ] || [ "$PROFILE" = wsl ]; } && [ -z "$git_name$git_email" ] \
+     && [ -z "$(git config --global user.name 2>/dev/null || true)" ]; then
     git_name="$(ask "    Name for git commits (Enter to skip): ")"
     git_email="$(ask "    Email for git commits (Enter to skip): ")"
   fi
@@ -247,7 +272,7 @@ fi
 # work straight away. Adding a key needs an extra gh permission, which is
 # asked for only while the key is uploaded and dropped again afterwards, so
 # the saved token can't change your SSH keys.
-if [ "$PROFILE" = desktop ] && have_tty && command -v gh >/dev/null 2>&1; then
+if { [ "$PROFILE" = desktop ] || [ "$PROFILE" = wsl ]; } && have_tty && command -v gh >/dev/null 2>&1; then
   if ! gh auth status >/dev/null 2>&1; then
     echo "==> Signing in to GitHub (choose SSH)"
     run gh auth login --hostname github.com --git-protocol ssh --web || true
@@ -280,7 +305,16 @@ if [ "$PROFILE" = desktop ] && have_tty && command -v gh >/dev/null 2>&1; then
   fi
 fi
 
-if [ "$PROFILE" = coreos ]; then
+if [ "$PROFILE" = wsl ]; then
+  cat <<'DONE'
+
+==> Done. What's left to do by hand:
+  - Close this window and open Fedora again (zsh becomes your shell).
+  - Run `claude` once to sign in to Claude Code.
+  - Windows apps (VS Code, IntelliJ, Tailscale...) stay on Windows: in VS Code,
+    open a folder here with the WSL extension (`code .` from this shell).
+DONE
+elif [ "$PROFILE" = coreos ]; then
   cat <<'DONE'
 
 ==> Done. What's left to do by hand:
