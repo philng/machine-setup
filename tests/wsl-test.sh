@@ -96,7 +96,8 @@ check "mise and uv installed"            '~/.local/bin/mise which uv'
 check "git uses delta"                   '[ "$(git config --global core.pager)" = delta ]'
 check "gh logs in for git"               '[ "$(git config --global credential.https://github.com.helper)" = "!gh auth git-credential" ]'
 check "SSH key created"                  '[ -f ~/.ssh/id_ed25519.pub ]'
-check "no Flatpak or desktop setup"      '! command -v flatpak && [ ! -e ~/.config/ghostty/config ] && [ ! -e ~/.local/share/JetBrains/Toolbox ]'
+# (A Ghostty config linked from your dotfiles is fine; the ghostty role's own isn't.)
+check "no Flatpak or desktop setup"      '! command -v flatpak && [ ! -e ~/.local/share/JetBrains/Toolbox ] && { [ ! -e ~/.config/ghostty/config ] || [ -L ~/.config/ghostty/config ]; }'
 
 log "Summary"
 printf '%s\n' "${RESULTS[@]}"
